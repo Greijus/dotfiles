@@ -391,6 +391,23 @@ def marker_sha(ctx: Ctx) -> str | None:
     return out.splitlines()[0][:8] if out else None
 
 
+def require_release_at_marker(version: str, marker: str | None, head_sha: str) -> None:
+    """A real release is built at its marker, so Play shows the bare version (never `1.1+<sha>`).
+
+    Operator, 2026-11-24, after 1.1 went up as `1.1+e10ee9d`: docs commits after the marker and
+    a post-cut fix put a sha in the store's version name, and its versionCode cannot be reused.
+    Betas are exempt: their `+sha` maps a tested build back to its commit.
+    """
+    if is_beta(version) or not marker or head_sha.startswith(marker) or marker.startswith(head_sha):
+        return
+    raise Stop(f'{version} is not built at its marker',
+               f'HEAD {head_sha[:8]} is past `Version {version}` ({marker[:8]}): the build would report '
+               f'{version}+<sha> on Play, and its versionCode can never be uploaded again.',
+               f'Make `Version {version}` the tip: ask the operator, then reset the RC to before the marker, '
+               f'land the commits after it, and cut again. Release docs go on the main checkout\'s branch, '
+               f'never after the marker.')
+
+
 def version_code(version: str) -> int:
     m = re.fullmatch(r'(\d+)\.(\d+)(?:b(\d+))?', version)
     if not m:
@@ -1008,6 +1025,7 @@ def step_cut(ctx: Ctx, t: Tracker) -> str:
     vf = ctx.wt(ctx.cfg['app']['version_file'])
     current = vf.read_text().splitlines()[0].strip()
     if sha and current == ctx.version:
+        require_release_at_marker(ctx.version, sha, head(ctx))
         return f'`Version {ctx.version}` = {sha}; versionCode {version_code(ctx.version)}'
     audit = cut_gates(ctx, t)
     base = baseline_ref(ctx)
@@ -1106,6 +1124,7 @@ def step_build(ctx: Ctx, t: Tracker) -> str:
     require_worktree(ctx)
     require_clean(ctx)
     release_unmoved(ctx)
+    require_release_at_marker(ctx.version, marker_sha(ctx), head(ctx))
     h = ctx.local_value('reviewer_code_sha256')
     b = ctx.cfg['build']
     aab = ctx.wt(b['aab'])

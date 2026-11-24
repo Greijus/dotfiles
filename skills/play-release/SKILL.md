@@ -104,6 +104,7 @@ Sign in details. 22 promote, **on go**. 23 send for review / publish, **on go**.
   - signed with `upload_cert_sha256`;
   - the store package id, with no `.rc` / `.dev` suffix;
   - versionName is the bare version at the marker, else `<v>+<sha>`, and never `.dirty`;
+  - **a real release is built at its marker, never past it** (steps 12 and 15 refuse): Play shows the versionName to users, and a versionCode is never accepted twice. So `Version <v>` is the RC's tip when it is built; the release's docs go on the main checkout's branch. A fix after the cut means resetting the RC to before the marker and cutting again, on the operator's go. *Why:* pray-app 1.1 (2026-11-24) went up as `1.1+e10ee9d`, from docs commits after the marker plus a post-cut fix, and had to be re-cut as 1.2;
   - the reviewer hash is in every `libapp.so`.
 
 ## Parallel work

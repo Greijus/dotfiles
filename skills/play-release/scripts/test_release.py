@@ -516,3 +516,29 @@ class PolicyGate(unittest.TestCase):
         extra = 'You can contact us.\n## Contact us later\n\nMore text only the app has.\n'
         with self.assertRaises(Stop):
             self.gate(self.body(extra))
+
+
+class ReleaseAtMarker(unittest.TestCase):
+    """A real release reaches Play with its bare version (operator, 2026-11-24)."""
+
+    def test_a_release_past_its_marker_is_refused(self):
+        with self.assertRaises(Stop) as cm:
+            release.require_release_at_marker('1.1', '3cc8926e', 'e10ee9d6aaaa')
+        self.assertIn('1.1+<sha>', cm.exception.why)
+
+    def test_a_release_at_its_marker_passes(self):
+        release.require_release_at_marker('1.2', 'abcd1234', 'abcd1234ffff')
+
+    def test_a_beta_past_its_marker_still_builds_with_its_sha(self):
+        release.require_release_at_marker('1.1b5', 'a7e462fe', '335d5815')
+
+    def test_the_build_step_refuses_before_spending_the_build(self):
+        c = SimpleNamespace(version='1.1', wt=lambda rel='': Path('/repo'))
+        with mock.patch.object(release, 'require_worktree'), mock.patch.object(release, 'require_clean'), \
+                mock.patch.object(release, 'release_unmoved'), \
+                mock.patch.object(release, 'marker_sha', return_value='3cc8926e'), \
+                mock.patch.object(release, 'head', return_value='e10ee9d6'), \
+                mock.patch.object(release, 'testlock') as build:
+            with self.assertRaises(Stop):
+                release.step_build(c, None)
+        build.assert_not_called()
