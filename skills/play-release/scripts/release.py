@@ -466,6 +466,14 @@ def body_words(text: str, start_heading: str) -> list[str]:
                'Check `policy.body_starts_at` in release.config.yaml against the policy.')
 
 
+def cut_at_heading(md: str, heading: str | None) -> str:
+    """`md` above the line that is exactly `heading`; all of it when unset or absent."""
+    if not heading:
+        return md
+    m = re.search(rf'^{re.escape(heading)}[ \t]*$', md, flags=re.M)
+    return md[:m.start()] if m else md
+
+
 def first_difference(a: list[str], b: list[str], name_a: str, name_b: str) -> str:
     sm = difflib.SequenceMatcher(a=a, b=b, autojunk=False)
     for tag, i1, i2, j1, j2 in sm.get_opcodes():
@@ -488,7 +496,9 @@ def gate_policy(ctx: Ctx) -> str:
     import requests
     pol = ctx.cfg['policy']
     start = pol['body_starts_at']
-    in_app = body_words(markdown_text((ctx.wt() / pol['in_app']).read_text()), start)
+    # `in_app_ends_at`: a closing section only the app shows (the site draws it from its layout).
+    in_app_md = cut_at_heading((ctx.wt() / pol['in_app']).read_text(), pol.get('in_app_ends_at'))
+    in_app = body_words(markdown_text(in_app_md), start)
     site_md = sh(['gh', 'api', f'repos/{pol["site_repo"]}/contents/{pol["site_path"]}',
                   '-H', 'Accept: application/vnd.github.raw'])
     site = body_words(markdown_text(site_md), start)

@@ -476,3 +476,43 @@ class PlayRequestPriority(unittest.TestCase):
         with mock.patch.object(client, '_track', side_effect=[{'releases': source}, {'releases': []}]):
             client.promote(7, 'internal', 'production', '1.0b20', 1.0, False)
         self.assertEqual(self.put_release(calls)['inAppUpdatePriority'], 0)
+
+
+class PolicyGate(unittest.TestCase):
+    SITE = '---\ntitle: x\n---\n\n## What the app stores\n\nYour answers stay on the phone.\n'
+    PAGE = '<html><body><h2>What the app stores</h2><p>Your answers stay on the phone.</p>' \
+           '<h2>Contact</h2><p>pray@example.com</p></body></html>'
+    CONTACT = '\n## Contact\n\npray@example.com\n'
+
+    def gate(self, in_app_md, ends_at='## Contact', site=SITE):
+        import tempfile
+        tmp = Path(tempfile.mkdtemp())
+        (tmp / 'policy.md').write_text(in_app_md)
+        pol = {'url': 'https://example.com/privacy/', 'in_app': 'policy.md', 'site_repo': 'o/site',
+               'site_path': 'privacy.md', 'body_starts_at': '## What the app stores'}
+        if ends_at:
+            pol['in_app_ends_at'] = ends_at
+        c = SimpleNamespace(cfg={'policy': pol}, wt=lambda rel='': tmp / rel)
+        page = SimpleNamespace(status_code=200, text=self.PAGE)
+        with mock.patch.object(release, 'sh', return_value=site), \
+                mock.patch('requests.get', return_value=page):
+            return release.gate_policy(c)
+
+    def body(self, extra=''):
+        return '# Privacy\n\n## What the app stores\n\nYour answers stay on the phone.\n' + extra
+
+    def test_the_apps_own_contact_section_does_not_count_as_a_difference(self):
+        self.assertIn('in-app = site repo = deployed', self.gate(self.body(self.CONTACT)))
+
+    def test_without_the_setting_the_contact_section_is_a_difference(self):
+        with self.assertRaises(Stop):
+            self.gate(self.body(self.CONTACT), ends_at=None)
+
+    def test_a_sentence_only_the_app_has_still_stops_the_release(self):
+        with self.assertRaises(Stop):
+            self.gate(self.body('Veil mode is drawn by the app.\n' + self.CONTACT))
+
+    def test_the_word_contact_in_running_text_does_not_cut_the_body(self):
+        extra = 'You can contact us.\n## Contact us later\n\nMore text only the app has.\n'
+        with self.assertRaises(Stop):
+            self.gate(self.body(extra))

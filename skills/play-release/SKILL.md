@@ -88,6 +88,7 @@ Sign in details. 22 promote, **on go**. 23 send for review / publish, **on go**.
   - the site repo copy equals the in-app copy, from `policy.body_starts_at` down;
   - the deployed page equals the site repo.
   Both are compared as normalised word streams, so Markdown versus HTML and curly versus straight quotes don't count as differences.
+  `policy.in_app_ends_at` (a heading line, e.g. `'## Contact'`) cuts the in-app copy there: a closing section the site draws from its layout instead. *Why:* pray-app 1.1, the site moved Contact into its layout card.
 - **PRIV-1:** the `request.*` fields the prompt builder reads must equal the `priv1` block in `play-console-state.md`, and every phrase must appear in the policy. A new field stops the release: update both policy copies and Data safety, and do the consent re-ask.
 - **Audit** (`gates.audit`; skipped as "not configured" without it), checked at step 12 before VERSION is written:
   - *cadence:* commits and lines changed (insertions + deletions) under `paths` since `last_audit_sha`, on the RC's history. Past `max_commits` or `max_lines_changed`, the cut stops until a scored re-audit (`code-audit`) lands its remediation and `last_audit_sha` moves to the re-measured commit;
