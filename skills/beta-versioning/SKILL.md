@@ -97,6 +97,11 @@ that touched VERSION; only then does it report the bare version. `.dirty` flags 
 matches no commit at all. `versionCode` stays derived from VERSION alone — the sha is display-only,
 so store-ordering never breaks. Reference: pray-app `mobile/android/app/build.gradle.kts`.
 
+**A real release (`1.1`, not `1.1b5`) is built only at its marker**, because Play shows the
+`versionName` to users and never takes a `versionCode` twice. The marker is the RC's tip when it
+is built, and the release's docs go elsewhere. `play-release` refuses otherwise. *Why:* pray-app
+1.1 reached Play as `1.1+e10ee9d` (2026-11-24) and had to be re-cut as 1.2.
+
 Once wired, `pubspec.yaml`'s `version:` is inert — say so in a comment beside it and never bump
 it. The marker commit still contains **only** the VERSION bump; that it now moves the app's
 reported version is the whole point, not a violation of the rule above.
