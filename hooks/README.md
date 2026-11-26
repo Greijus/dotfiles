@@ -14,6 +14,7 @@ checkable moves here, and prose keeps the judgement calls.
 | `guard-operator-rulings.py` | `PreToolUse` · Bash | **Refuses** a `git commit` whose diff removes or rewrites a line tagged `operator ruling <id> <YYYY-MM-DD>` unless the body carries `Operator ruling changed: <id>, asked <YYYY-MM-DD>` for each such id. Reversing a recorded ruling is the operator's call. See `clean-code` § A ruling becomes a test that names it. |
 | `guard-store-rules.py` | `PreToolUse` · Bash | **Refuses** a `git commit` that adds a store user-identity field to source (Play's obfuscated account and profile IDs, `applicationUserName`, StoreKit's app account token) unless the body carries `Store rule cleared: <what it is for>, asked <YYYY-MM-DD>`. Those fields are hashed user IDs read for fraud detection, not storage. See `CLAUDE.md` § What NOT to Do. |
 | `review-before-stop.sh` | `Stop` | One self-review pass against `checklist.md` before the turn ends. |
+| `usage-budget.py` | status line · `PreToolUse` · `UserPromptSubmit` · `Stop` | **Refuses** `Agent`/`Task`/`Workflow` spawns at ≥ 80% of the subscription usage window and injects a slow-down note. At ≥ 90% it tells the session to park the work and schedule its own resume after the reset, holding the `Stop` once to make sure. See `wind-down` § Automatic wind-down. |
 
 ## Tokenize, don't grep
 
@@ -86,6 +87,37 @@ stays silent on conversational turns and on a clean tree, and costs one extra ro
 of real edits rather than one per turn. It honours `stop_hook_active`, so the re-prompted turn
 always completes.
 
+## The usage budget reads what only the status line sees
+
+No hook event carries `rate_limits`. Only the status line's stdin does, and only on a claude.ai
+subscription after the session's first response. So `usage-budget.py statusline` is the status
+line command, and it writes the 5-hour and 7-day readings to `~/.cache/claude-usage/usage.json`.
+The hook half reads that file. The file is shared across the machine, so every parallel session
+slows down together, because they all draw on the one limit.
+
+- **Level** comes from the fuller of the windows whose `resets_at` is still ahead. A passed reset
+  makes that reading dead, so a stale record never gates work after the window rolls over.
+- **Refusing spawns is the only lever that saves tokens.** The notes are just instruction. The
+  record moves only when the status line refreshes, and one fan-out can jump from 80% past 90%
+  between readings. That's why the spawn gate starts at the lower threshold.
+- **Once per session per window:** the PreToolUse note and the Stop hold. They are keyed on
+  `resets_at` under `$TMPDIR/claude-usage-budget/`, so a new window can park the session again.
+  The Stop hold honours `stop_hook_active`.
+- **Back to full speed after the reset.** The gates lift by themselves, because the old reading
+  is dead. But the slow-down note is still in the session's context, so the first tool call or
+  prompt after the reset carries an explicit "full speed again" note. Only sessions that were
+  slowed get it, and only once. If the 5-hour window resets while the 7-day window is still
+  ≥ 80%, the session stays slowed, which is correct.
+- **The restart** is the session's own one-shot `CronCreate` after the reset. It fires only while
+  the session is open and idle, which is exactly the parked state. The fallback is the built-in
+  "Continue automatically at usage limit" in `/config`. A `claude -p --resume` watchdog was left
+  out on purpose: it runs unattended, and it needs a permission mode that never prompts.
+
+Tunable: `CLAUDE_USAGE_SLOWDOWN` (80), `CLAUDE_USAGE_WINDDOWN` (90). `CLAUDE_USAGE_BUDGET=0` turns
+the gates off, and the status line keeps printing.
+
+`python3 hooks/test_usage_budget.py` — 35 cases, both directions.
+
 ## checklist.md holds judgement calls only
 
 An item earns its place only while no tool can catch it. **The day a lint, a CI step or a test can
@@ -113,14 +145,23 @@ the second machine needs this block added by hand:
     { "matcher": "Bash",
       "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/guard-operator-rulings.py", "timeout": 15 }] },
     { "matcher": "Bash",
-      "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/guard-store-rules.py", "timeout": 15 }] }
+      "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/guard-store-rules.py", "timeout": 15 }] },
+    { "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/usage-budget.py", "timeout": 5 }] }
+  ],
+  "UserPromptSubmit": [
+    { "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/usage-budget.py", "timeout": 5 }] }
   ],
   "Stop": [
     { "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/review-before-stop.sh",
-                  "statusMessage": "Reviewing against the checklist" }] }
+                  "statusMessage": "Reviewing against the checklist" }] },
+    { "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/usage-budget.py", "timeout": 5 }] }
   ]
-}
+},
+"statusLine": { "type": "command", "command": "\"$HOME\"/.claude/hooks/usage-budget.py statusline" }
 ```
+
+The usage-budget `PreToolUse` entry has no matcher. It has to see every tool, so it can deliver
+the note on the first call after a threshold is crossed. It exits silently below 80%.
 
 No `if:` filter on the `PreToolUse` entry, on purpose: an `if` of `Bash(git *)` would miss a
 compound command that reaches git after a `cd`, and the script already exits immediately on

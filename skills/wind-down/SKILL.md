@@ -49,6 +49,19 @@ Capture the state both **the operator reads** (status) and **the orchestrator re
 
 Before you stop, ask: *could a brand-new session, reading only the RESUME block + the report and nothing else, restart every lane correctly?* If not, the block is under-specified — fix it now. Same discipline as task anatomy in `execution-planning`: if a fresh agent can't act on it, it's not done.
 
+## Automatic wind-down (usage limit)
+
+When `hooks/usage-budget.py` reports **wind-down mode** (usage ≥ 90% of the 5-hour or 7-day window), park the work yourself. Nobody asked for this stop, so it delegates nothing to git:
+
+- **No commit, no stash, no push.** The operator does those. Leave changes in the working tree and list them (`git status --short`) in the park note, saying which are finished and which are half-done.
+- Finish the current atomic step first, or back it out cleanly. Never stop with a file half-edited or a build half-run.
+- **With an execution plan:** write the RESUME block from § 3, quiesce agents per § 1 (no new spawns, because the hook refuses them), and skip § 4's commit and push lines.
+- **Without a plan:** your last message is the park note, with the task, what is done, the exact next step, and the tree state. The resume happens in this same session, so the note only has to survive a compaction.
+- **Schedule the resume:** load `CronCreate` (ToolSearch `select:CronCreate`) and create a one-shot job (`recurring: false`) with the cron expression the hook gave you, about three minutes after `resets_at`. Use this prompt: *"Usage window has reset. Back to full speed: subagents and normal pace allowed again. Resume the parked work from the RESUME block / park note; re-check `git status` first."* The hook also confirms full speed on the first call after the reset. The job lives only in this session, so the session must stay open.
+- Then end the turn. The Stop hook holds the turn open once if you haven't parked yet.
+
+The fallback, if the limit is hit before parking finishes, is Claude Code's built-in **Continue automatically at usage limit** (`/config`). It resumes the interrupted turn after the reset.
+
 ## Not covered here
 
 How the plan/lanes were structured → `execution-planning`. Spawning, supervising and landing lanes → `orchestrator`. WIP-commit / stash / push mechanics → `git-workflow`. Resuming is just re-reading the RESUME block and re-spawning per `orchestrator`.
