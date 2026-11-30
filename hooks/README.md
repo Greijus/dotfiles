@@ -13,6 +13,7 @@ checkable moves here, and prose keeps the judgement calls.
 | `require-testlock.py` | `PreToolUse` · Bash | **Refuses** checkout work (`flutter test/build/run/install/pub/analyze/…`, `dart test/run/pub`, `gradlew`) and device work (`flutter run/install/drive/attach`, any `adb` that is not read-only) unless it runs inside `testlock run`, or this session holds a live `testlock` lease. Parallel sessions otherwise collide on the one device and on a checkout's `build/`. See `device-verification` § Sharing the device and the checkout. |
 | `guard-operator-rulings.py` | `PreToolUse` · Bash | **Refuses** a `git commit` whose diff removes or rewrites a line tagged `operator ruling <id> <YYYY-MM-DD>` unless the body carries `Operator ruling changed: <id>, asked <YYYY-MM-DD>` for each such id. Reversing a recorded ruling is the operator's call. See `clean-code` § A ruling becomes a test that names it. |
 | `guard-store-rules.py` | `PreToolUse` · Bash | **Refuses** a `git commit` that adds a store user-identity field to source (Play's obfuscated account and profile IDs, `applicationUserName`, StoreKit's app account token) unless the body carries `Store rule cleared: <what it is for>, asked <YYYY-MM-DD>`. Those fields are hashed user IDs read for fraud detection, not storage. See `CLAUDE.md` § What NOT to Do. |
+| `allow-scratchpad-rm.py` | `PermissionRequest` · Bash | **Approves** the `rm -rf` prompt when the whole command only deletes inside a session scratchpad (`/tmp/claude-<uid>/<project>/<session>/scratchpad`). The `ask` rules on `rm -r*` outrank any `allow` rule, so a hook is the only way to make that one exception. |
 | `review-before-stop.sh` | `Stop` | One self-review pass against `checklist.md` before the turn ends. |
 | `usage-budget.py` | status line · `PreToolUse` · `UserPromptSubmit` · `Stop` | **Refuses** `Agent`/`Task`/`Workflow` spawns at ≥ 80% of the subscription usage window and injects a slow-down note. At ≥ 90% it tells the session to park the work and schedule its own resume after the reset, holding the `Stop` once to make sure. See `wind-down` § Automatic wind-down. |
 
@@ -118,6 +119,22 @@ the gates off, and the status line keeps printing.
 
 `python3 hooks/test_usage_budget.py` — 35 cases, both directions.
 
+## The scratchpad approval says yes only to the whole command
+
+`allow-scratchpad-rm.py` answers a prompt that is already on its way, and it cannot see which
+part of the command raised it. Approving means approving everything in the command. So it
+approves only a command made of nothing but `rm` (and `cd`), joined by `&&` or `;`, with every
+target under a scratchpad. A cleanup chained after `git checkout` or `npm ci` still prompts.
+Give the cleanup its own Bash call and it goes through.
+
+It fails closed. `$`, backticks, `~`, redirections, backslashes, newlines, `..`, a glob above
+`scratchpad/`, `|`, `||`, `&` and subshells all mean no answer, so the normal prompt appears.
+Known hole, accepted: a symlink that a session planted inside its own scratchpad. `rm -rf link`
+removes the link, not where it points, but `rm -rf link/` may follow it.
+
+`python3 hooks/test_allow_scratchpad_rm.py` covers 34 cases, both directions. The prompt cases
+matter most here: a false approval removes a safeguard, while a missed one costs a single prompt.
+
 ## checklist.md holds judgement calls only
 
 An item earns its place only while no tool can catch it. **The day a lint, a CI step or a test can
@@ -147,6 +164,10 @@ the second machine needs this block added by hand:
     { "matcher": "Bash",
       "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/guard-store-rules.py", "timeout": 15 }] },
     { "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/usage-budget.py", "timeout": 5 }] }
+  ],
+  "PermissionRequest": [
+    { "matcher": "Bash",
+      "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/allow-scratchpad-rm.py", "timeout": 5 }] }
   ],
   "UserPromptSubmit": [
     { "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/usage-budget.py", "timeout": 5 }] }
