@@ -83,12 +83,12 @@ I read replies in the VS Code panel and want to open what you mention with one c
 Apply to every language, every file, every turn.
 
 - **Self-explanatory names** — no abbreviations, no single letters. Functions are verbs (`getUserProfile`), booleans are questions (`isLoading`, `hasError`), constants are SCREAMING_SNAKE_CASE.
-- **Size limits** — ~50 lines per function, ~300 lines per file. Split when longer.
+- **Size guideline** — ~50 lines per function, ~1000 lines per file is the aim, not a limit: a long file that holds one responsibility is fine. What is gated is the size of one *commit* — more than 800 added lines of code needs a `Flood cleared:` line (see `hooks/README.md` § The commit checks).
 - **One responsibility** per function, per file.
 - **SOLID** — apply all five, not just single responsibility. Smells, fixes, examples → `clean-code` skill.
 - **No magic numbers** — name them.
 - **No dead code** — delete it; git remembers.
-- **No copy-paste** — extract shared logic.
+- **No copy-paste** — extract shared logic. (Gated: a commit adding code that already exists elsewhere in the tree is refused.)
 - **Comments explain WHY**, not WHAT, max 1–2 lines. Rewrite the code until naming makes the WHAT obvious.
 - **Guard clauses over deep nesting.** Max 3 levels of indentation in any function body.
 - **Loose coupling** — modules don't depend on each other's internals. Business logic stays separate from UI and from data access.
@@ -148,6 +148,7 @@ Detail → `execution-planning` § Numbering and the phase table · `device-veri
 - Do NOT suppress warnings — fix them
 - Do NOT hardcode configuration values
 - Do NOT leave TODO comments without a linked GitHub issue
+- **Do NOT disguise unfinished work as finished** — no skipped or deleted test, no suppressed warning, no unlinked TODO, no prompt changed in the same commit as the snapshot that pins it. (Gated, with the two above: the commit checks refuse each one unless the body carries `Disguise cleared: <kind>, <why>, asked <YYYY-MM-DD>` — the operator's call, so survey first. Claude's commits, the operator's commits, and the Stop check all run the same rules: `hooks/README.md` § The commit checks.)
 - Run **one command per shell call** wherever practical. Compound chains (`cd X && cmd`, `git add … && git commit …`, other `&&`/`;` sequences) are matched as a single opaque string, so they re-prompt on every variation even when each part is separately allowlisted. `cd` once (the working dir persists between calls), and run each `git add` / `git commit` / `flutter` / `dart` as its own call.
 - **Edit files with the Edit/Write tools — never with a script.** No `python3 - <<'EOF'`, `sed -i`, `perl -pi` or heredoc rewrites of source files. Edit/Write are allowlisted and show me a diff; a script that rewrites files is opaque to the permission check, so it prompts every time and I can't see what it changes. Several similar edits → several Edit calls (or `replace_all`), not a script.
 
@@ -168,7 +169,7 @@ I work on **two machines**, and the workspace root differs between them (`~/Proj
 
 Because they are siblings, `@../dotfiles/CLAUDE.md` resolves from any project on either machine. Refer to locations that way — relative to the repo — rather than by absolute path.
 
-Per-machine setup, run once from the dotfiles repo: `ln -s "$PWD/skills" ~/.claude/skills` and `ln -s "$PWD/hooks" ~/.claude/hooks`. Verify with `/skills`: every skill in § Pointers should be listed. One that isn't is a file nobody reads. The hooks also need their `settings.json` block on each machine — `hooks/README.md` has it, and `/hooks` shows what is live.
+Per-machine setup, from the dotfiles repo: `python3 hooks/install.py` — it links skills and hooks, adds every hook in `hooks/settings.hooks.json` to `~/.claude/settings.json`, and installs the commit-msg shim in each project next to dotfiles. Re-run it after adding a project or pulling a new hook; a session start says so when the machine has drifted. Verify with `/skills` (every skill in § Pointers listed) and `/hooks`.
 
 Project-specific rules go in `<project>/CLAUDE.md`, not in this global file.
 
@@ -194,7 +195,7 @@ Project-specific rules go in `<project>/CLAUDE.md`, not in this global file.
 ---
 
 > Living document. Update when conventions actually change. When a rule hurts productivity, change it — don't suffer through it.
-> Last reviewed: 2026-11-10 (added edit-with-tools rule to § What NOT to Do).
+> Last reviewed: 2026-11-30 (commit checks gate disguise, flood and duplication; size limits became a guideline; setup is `hooks/install.py`).
 
 ---
 

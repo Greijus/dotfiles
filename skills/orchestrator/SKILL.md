@@ -171,6 +171,14 @@ wrote the code, never you on your own plan:
   (no optimistic ticks, no merged-but-unticked drift)? Does every item that answers the operator
   quote them verbatim, and is every Beyond-the-ask line surveyed or flagged?
 
+- **Commit checks on what landed** — rebases and fast-forwards run no hook, and two lanes can
+  each write the same helper without either seeing the other. After landing a wave, run
+  `python3 <dotfiles>/hooks/commit_checks.py --range <base>..HEAD` on the integrated tree: it
+  applies the disguise, flood, duplication, ruling and store rules to the whole span. Its findings
+  are tasks like any other. A clearance line is never yours to add without the operator.
+- **A lane refused by a commit check** reports it as `DECISION NEEDED` (§ Decision authority) —
+  fix it, or survey for the clearance; never `--no-verify`. Put that sentence in every brief.
+
 **`/code-review ultra` is operator-triggered and billed — you cannot launch it**, so never attempt
 it via Bash or the Skill tool. When a lane earns one (a data migration, a data-loss surface, the
 last gate before a beta cut), recommend it in a survey and keep working on whatever the answer

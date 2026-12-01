@@ -67,6 +67,11 @@ So the default disposition of any rule you are tempted to write down:
   silent edit. *pray-app `1.0b11` → `1.0b19`: the rules the first audit made tests drifted by
   zero; the trades it priced in prose (the locator, the god classes, silent catches) all grew,
   and the score fell 4.7 → 4.0.*
+- **Already gated in every project, by dotfiles** (`hooks/README.md` § The commit checks): new
+  copy-paste, a commit over 800 added lines of code, and disguise — a skipped or deleted test, a
+  suppressed warning, an unlinked TODO, a prompt changed with its own snapshot. The same rules run
+  on Claude's commits, the operator's commits, and the tree at every Stop. A refusal names the
+  clearance line; writing one for a disguise is the operator's call, so survey first.
 - **Prose keeps only the judgement calls** — when to split, what a seam is worth, which trade to
   price. Those cannot be executed, which is exactly why they earn the words.
 - Adding a paragraph to a skill that was already ignored repeats the failure. If a rule was
@@ -146,6 +151,9 @@ jobs:
       - uses: subosito/flutter-action@v2
       - run: flutter analyze
       - run: flutter test -j "$(nproc)"   # the default is half the cores: one file at a time on a 2-core runner
+      # Backstop for commits no local hook saw (web edits, --no-verify). Set --threshold to today's
+      # measured percentage; lower it as it drops, raise it only in a commit whose body says why.
+      - run: npx --yes jscpd@4 lib --min-lines 5 --ignore "**/*.g.dart,**/*.freezed.dart,**/generated/**" --threshold 3
 ```
 
 Swap the two `flutter` steps for the stack's equivalent on non-Flutter projects (`npm run lint` / `npm test`, `ruff` / `pytest`), and set the same concurrency there: Jest `--maxWorkers="$(nproc)"`, pytest-xdist `-n auto`, Gradle `maxParallelForks = Runtime.getRuntime().availableProcessors()`.

@@ -14,7 +14,10 @@ checkable moves here, and prose keeps the judgement calls.
 | `guard-operator-rulings.py` | `PreToolUse` · Bash | **Refuses** a `git commit` whose diff removes or rewrites a line tagged `operator ruling <id> <YYYY-MM-DD>` unless the body carries `Operator ruling changed: <id>, asked <YYYY-MM-DD>` for each such id. Reversing a recorded ruling is the operator's call. See `clean-code` § A ruling becomes a test that names it. |
 | `guard-store-rules.py` | `PreToolUse` · Bash | **Refuses** a `git commit` that adds a store user-identity field to source (Play's obfuscated account and profile IDs, `applicationUserName`, StoreKit's app account token) unless the body carries `Store rule cleared: <what it is for>, asked <YYYY-MM-DD>`. Those fields are hashed user IDs read for fraud detection, not storage. See `CLAUDE.md` § What NOT to Do. |
 | `allow-scratchpad-rm.py` | `PermissionRequest` · Bash | **Approves** the `rm -rf` prompt when the whole command only deletes inside a session scratchpad (`/tmp/claude-<uid>/<project>/<session>/scratchpad`). The `ask` rules on `rm -r*` outrank any `allow` rule, so a hook is the only way to make that one exception. |
-| `review-before-stop.sh` | `Stop` | One self-review pass against `checklist.md` before the turn ends. |
+| `guard-commit-quality.py` | `PreToolUse` · Bash | **Refuses** a `git commit` Claude runs that breaks a commit check — disguise, flood or duplication (§ The commit checks) — unless the body carries that check's clearance line. |
+| `git-commit-msg.py` | git `commit-msg` | The same checks, plus the ruling and store rules, on **every** commit in a repo next to dotfiles, the operator's included. `install.py` puts a shim in each such repo's `.git/hooks/`. |
+| `review-before-stop.sh` | `Stop` | One self-review pass against `checklist.md` before the turn ends, plus the commit checks on the working tree, so the tree is handed over clean instead of refused at the commit. |
+| `check-wiring.py` | `SessionStart` | Says so, to the session and the operator, when this machine has drifted from `settings.hooks.json` or a sibling repo lacks its shim. Silent when complete. |
 | `usage-budget.py` | status line · `PreToolUse` · `UserPromptSubmit` · `Stop` | **Refuses** `Agent`/`Task`/`Workflow` spawns at ≥ 80% of the subscription usage window and injects a slow-down note. At ≥ 90% it tells the session to park the work and schedule its own resume after the reset, holding the `Stop` once to make sure. See `wind-down` § Automatic wind-down. |
 
 ## Tokenize, don't grep
@@ -80,6 +83,47 @@ new store's field until it is added to `FIELD`.
 
 `python3 hooks/test_guard_store_rules.py` — 19 cases on throwaway repos, both directions.
 
+## The commit checks: one rule set, four doors
+
+`commit_checks.py` holds the rules; every door calls it, so no two doors can disagree:
+
+| Door | Sees | Who it catches |
+|---|---|---|
+| `guard-commit-quality.py` (PreToolUse) | a `git commit` Claude runs | Claude and every spawned lane |
+| `git-commit-msg.py` (git hook, via the shim) | every commit in a dotfiles-sibling repo | the operator's own commits too |
+| `review-before-stop.sh` (Stop) | the working tree, untracked files included | Claude, before handing the tree over |
+| `commit_checks.py --range A..B` | a span of history | an orchestrator after landing lanes: rebases run no hook |
+
+| Rule | Refuses | Clearance line in the commit body |
+|---|---|---|
+| **disguise** (disfraz) — work that looks done and isn't | a skipped/disabled test; a suppressed warning; a TODO/FIXME/HACK with no `#123` or URL; a deleted test file (a rename passes); a prompt file and its `snapshots/`/`goldens/` changed in one commit | `Disguise cleared: <skip\|suppress\|todo\|test-deleted\|snapshot>, <why>, asked <YYYY-MM-DD>` — one per kind |
+| **flood** (diluvio) | more than 800 added lines of code in one commit — tests, generated files and docs not counted (`CLAUDE_FLOOD_MAX_ADDED`) | `Flood cleared: <why this cannot be split>` |
+| **duplication** | a run of ≥ 5 meaningful added lines (≥ 150 chars) that already exists elsewhere in the tree's non-test code | `Duplication cleared: <why the copies must stay separate>` |
+
+Only *new* problems block: duplication the tree already has, a big file that already exists, a
+suppression that merely moved — none of these trip a check, so no allowlist is needed. Lines a
+diff removes and re-adds count as moved. Code moved from one file to another is not a clone,
+because the tree read is the one the commit produces.
+
+**Scope:** repos whose main checkout sits next to dotfiles (and their worktrees). Work repos
+elsewhere on the machine are never checked, and their own hooks are never touched. The ruling and
+store guards keep their own PreToolUse hooks and apply everywhere, as before.
+
+**Calibration** (pray-app, last 150 commits, 2026-11-30): disguise 4 hits, flood 1, duplication 1
+— each a real call nobody had recorded (a prompt changed with its own snapshot; five parity tests
+deleted; an `ignore: avoid_print`; a mood tile restyled instead of reusing the shared tile). A
+4-line window added a false positive (an implementation repeating its interface's parameters),
+hence 5 lines, and `required …,` lines count as trivial.
+
+Known holes, accepted: `git commit --no-verify` skips the git door — the operator's override only,
+since the PreToolUse door refuses it from Claude;
+`--amend` at the git door reads only what the amend adds; a merge, cherry-pick or revert in
+progress is skipped (it replays commits already checked); weakening a lint config
+(`analysis_options.yaml`) is not read; tests are exempt from flood and duplication.
+
+`python3 hooks/test_commit_checks.py` — 31 cases, every door, both directions, on a throwaway
+HOME and workspace with the shim really installed.
+
 ## The Stop hook is deliberately scoped
 
 It fires only when the **working tree changed since the last review in this session** — keyed on
@@ -143,43 +187,23 @@ document nobody's tooling reads, which is the exact failure it exists to prevent
 
 ## Per-machine setup
 
-Run once from the dotfiles repo, alongside the skills symlink:
+One command, from the dotfiles repo, on every machine — and again after pulling a change that
+adds a hook or a new project:
 
 ```bash
-ln -s "$PWD/hooks" ~/.claude/hooks
+python3 hooks/install.py          # --check to change nothing and list what is missing
 ```
 
-Then wire them in `~/.claude/settings.json`. That file is per-machine and **not** in this repo, so
-the second machine needs this block added by hand:
+It links `~/.claude/skills` and `~/.claude/hooks` into this repo, adds to `~/.claude/settings.json`
+every entry in [settings.hooks.json](settings.hooks.json) that is missing (never removing or
+rewriting one; the old file stays as `settings.json.bak`), and puts the commit-msg shim in every
+git repo next to dotfiles, keeping any hook a repo already had as `commit-msg.local`, still run.
+**`settings.hooks.json` is the single source of truth for the wiring** — add a hook there, not in
+this README. `check-wiring.py` re-audits at every session start, because a hook listed here and
+missing from `settings.json` protects nothing: on 2026-11-30 three guards had never been wired on
+one machine, and nothing had noticed.
 
-```json
-"hooks": {
-  "PreToolUse": [
-    { "matcher": "Bash",
-      "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/block-history-damage.py" }] },
-    { "matcher": "Bash",
-      "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/require-testlock.py", "timeout": 10 }] },
-    { "matcher": "Bash",
-      "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/guard-operator-rulings.py", "timeout": 15 }] },
-    { "matcher": "Bash",
-      "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/guard-store-rules.py", "timeout": 15 }] },
-    { "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/usage-budget.py", "timeout": 5 }] }
-  ],
-  "PermissionRequest": [
-    { "matcher": "Bash",
-      "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/allow-scratchpad-rm.py", "timeout": 5 }] }
-  ],
-  "UserPromptSubmit": [
-    { "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/usage-budget.py", "timeout": 5 }] }
-  ],
-  "Stop": [
-    { "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/review-before-stop.sh",
-                  "statusMessage": "Reviewing against the checklist" }] },
-    { "hooks": [{ "type": "command", "command": "\"$HOME\"/.claude/hooks/usage-budget.py", "timeout": 5 }] }
-  ]
-},
-"statusLine": { "type": "command", "command": "\"$HOME\"/.claude/hooks/usage-budget.py statusline" }
-```
+`python3 hooks/test_commit_checks.py` covers the installer too (idempotent, keeps an existing hook).
 
 The usage-budget `PreToolUse` entry has no matcher. It has to see every tool, so it can deliver
 the note on the first call after a threshold is crossed. It exits silently below 80%.

@@ -34,10 +34,19 @@ current_state=$(printf '%s' "$tree_state" | cksum)
 [[ -f $state_file && $(cat "$state_file") == "$current_state" ]] && exit 0
 printf '%s' "$current_state" > "$state_file"
 
-checklist_file="$(dirname "$(readlink -f "$0")")/checklist.md"
+hooks_directory="$(dirname "$(readlink -f "$0")")"
+checklist_file="$hooks_directory/checklist.md"
 [[ -r $checklist_file ]] || exit 0
 
-jq -n --arg checklist "$(cat "$checklist_file")" '{
+# The same rules the operator's commit will meet (commit_checks.py scopes itself to dotfiles
+# siblings), run now, so the tree is handed over clean rather than refused at the commit.
+findings=$(timeout 45 python3 "$hooks_directory/commit_checks.py" --worktree "$project_directory" 2>/dev/null)
+if [[ -n $findings ]]; then
+  preface="The commit checks would refuse this tree as it stands. Fix each one. Where keeping it is a call for the operator, survey them and name the clearance line their commit body needs:"
+  findings=$'\n\n'"$preface"$'\n\n'"$findings"
+fi
+
+jq -n --arg checklist "$(cat "$checklist_file")" --arg findings "$findings" '{
   decision: "block",
-  reason: ("Before finishing, review the work you just left in the tree against these:\n\n" + $checklist)
+  reason: ("Before finishing, review the work you just left in the tree against these:\n\n" + $checklist + $findings)
 }'
