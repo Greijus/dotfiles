@@ -383,6 +383,32 @@ class CiWaiver(unittest.TestCase):
         self.assertIsNone(self.verdict(local=''))
 
 
+class PolicyWaiver(unittest.TestCase):
+    WAIVER = {'betas_of': '1.3', 'reason': 'site follows production until 1.3 (operator)'}
+    DIFFERENCE = 'in-app: …children under 16 changes…\nsite repo: …children under 13 changes…'
+
+    def verdict(self, version='1.3b6', waiver=WAIVER):
+        return release.policy_waiver_verdict(waiver, version, self.DIFFERENCE)
+
+    def test_a_beta_of_the_waived_line_passes_and_records_the_difference_on_one_line(self):
+        v = self.verdict()
+        self.assertIn('waived for the 1.3 betas', v)
+        self.assertIn('site follows production until 1.3', v)
+        self.assertIn('children under 16', v)
+        self.assertIn('children under 13', v)
+        self.assertNotIn('\n', v)
+
+    def test_the_release_itself_is_never_waived(self):
+        self.assertIsNone(self.verdict(version='1.3'))
+
+    def test_another_lines_betas_are_never_waived(self):
+        self.assertIsNone(self.verdict(version='1.4b1'))
+        self.assertIsNone(self.verdict(version='1.30b1'))
+
+    def test_no_waiver_configured_means_no_waiver(self):
+        self.assertIsNone(self.verdict(waiver=None))
+
+
 class UpdatePriorityTracker:
     def __init__(self, *priority_lines):
         self.lines = ['## Upload settings', '', *priority_lines]
@@ -484,7 +510,7 @@ class PolicyGate(unittest.TestCase):
            '<h2>Contact</h2><p>pray@example.com</p></body></html>'
     CONTACT = '\n## Contact\n\npray@example.com\n'
 
-    def gate(self, in_app_md, ends_at='## Contact', site=SITE):
+    def gate(self, in_app_md, ends_at='## Contact', site=SITE, waiver=None, version='1.3b6', page=PAGE):
         import tempfile
         tmp = Path(tempfile.mkdtemp())
         (tmp / 'policy.md').write_text(in_app_md)
@@ -492,8 +518,9 @@ class PolicyGate(unittest.TestCase):
                'site_path': 'privacy.md', 'body_starts_at': '## What the app stores'}
         if ends_at:
             pol['in_app_ends_at'] = ends_at
-        c = SimpleNamespace(cfg={'policy': pol}, wt=lambda rel='': tmp / rel)
-        page = SimpleNamespace(status_code=200, text=self.PAGE)
+        cfg = {'policy': pol, 'gates': {'policy_waiver': waiver}} if waiver else {'policy': pol}
+        c = SimpleNamespace(cfg=cfg, version=version, wt=lambda rel='': tmp / rel)
+        page = SimpleNamespace(status_code=200, text=page)
         with mock.patch.object(release, 'sh', return_value=site), \
                 mock.patch('requests.get', return_value=page):
             return release.gate_policy(c)
@@ -516,6 +543,24 @@ class PolicyGate(unittest.TestCase):
         extra = 'You can contact us.\n## Contact us later\n\nMore text only the app has.\n'
         with self.assertRaises(Stop):
             self.gate(self.body(extra))
+
+    WAIVER = {'betas_of': '1.3', 'reason': 'site follows production until 1.3 (operator)'}
+
+    def test_a_waived_beta_passes_with_the_difference_in_its_evidence(self):
+        evidence = self.gate(self.body('Only for those 16 and over.\n' + self.CONTACT), waiver=self.WAIVER)
+        self.assertIn('waived for the 1.3 betas', evidence)
+        self.assertIn('16 and over', evidence)
+        self.assertIn('site repo = deployed', evidence)
+
+    def test_the_waived_release_itself_still_stops(self):
+        with self.assertRaises(Stop):
+            self.gate(self.body('Only for those 16 and over.\n' + self.CONTACT), waiver=self.WAIVER, version='1.3')
+
+    def test_a_waived_beta_still_stops_on_a_stale_deployed_page(self):
+        stale = '<html><body><h2>What the app stores</h2><p>Your answers leave the phone.</p></body></html>'
+        with self.assertRaises(Stop) as cm:
+            self.gate(self.body('Only for those 16 and over.\n' + self.CONTACT), waiver=self.WAIVER, page=stale)
+        self.assertEqual(cm.exception.what, 'Deployed policy is stale')
 
 
 class ReleaseAtMarker(unittest.TestCase):

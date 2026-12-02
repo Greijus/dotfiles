@@ -519,10 +519,15 @@ def gate_policy(ctx: Ctx) -> str:
     site_md = sh(['gh', 'api', f'repos/{pol["site_repo"]}/contents/{pol["site_path"]}',
                   '-H', 'Accept: application/vnd.github.raw'])
     site = body_words(markdown_text(site_md), start)
+    waived = None
     if in_app != site:
-        raise Stop('Policy copies differ', 'The in-app body and the site repo body are not the same text:\n'
-                   + first_difference(in_app, site, 'in-app', 'site repo'),
-                   f'Make both copies say the same thing (one change, both repos), then run again.')
+        difference = first_difference(in_app, site, 'in-app', 'site repo')
+        waiver = ctx.cfg.get('gates', {}).get('policy_waiver')
+        waived = waiver and policy_waiver_verdict(waiver, ctx.version, difference)
+        if not waived:
+            raise Stop('Policy copies differ', 'The in-app body and the site repo body are not the same text:\n'
+                       + difference,
+                       f'Make both copies say the same thing (one change, both repos), then run again.')
     resp = requests.get(pol['url'], timeout=30, headers={'Cache-Control': 'no-cache'})
     if resp.status_code != 200:
         raise Stop('Deployed policy unreachable', f'{pol["url"]} answered HTTP {resp.status_code}.',
@@ -532,7 +537,22 @@ def gate_policy(ctx: Ctx) -> str:
         raise Stop('Deployed policy is stale', 'The live page does not match the site repo:\n'
                    + first_difference(site, deployed[:len(site)], 'site repo', 'deployed'),
                    'Redeploy the site from its repo, wait for it to go live, then run again.')
+    if waived:
+        return f'{waived}; site repo = deployed ({len(site)} words from "{start.lstrip("# ")}")'
     return f'in-app = site repo = deployed ({len(site)} words from "{start.lstrip("# ")}")'
+
+
+def policy_waiver_verdict(waiver: dict | None, version: str, difference: str) -> str | None:
+    """The step's evidence when the operator let this beta's in-app policy run ahead of the site.
+
+    `gates.policy_waiver: {betas_of: <X.Y>, reason: <text>}`: the site must keep matching the
+    release users have until X.Y ships, so only X.Y's betas pass; X.Y itself, and any other
+    line's betas, still stop. The site repo must still equal the deployed page.
+    """
+    if not waiver or not is_beta(version) or not version.startswith(f'{waiver["betas_of"]}b'):
+        return None
+    return (f'in-app ≠ site repo, waived for the {waiver["betas_of"]} betas — {waiver["reason"]}: '
+            + ' '.join(difference.split()))
 
 
 def priv1_fields(ctx: Ctx) -> set[str]:
