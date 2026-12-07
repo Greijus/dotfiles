@@ -3,7 +3,8 @@
     python3 -m unittest skills/play-release/scripts/test_release.py      (from dotfiles)
     python3 -m unittest test_release                                     (from scripts/)
 
-git is replaced by a fake that answers from a table, so nothing here touches a checkout.
+git is replaced by a fake that answers from a table, so nothing here touches a checkout —
+except FoldTrackerCommits, which runs real git in a throwaway temp repo.
 """
 
 import sys
@@ -587,3 +588,89 @@ class ReleaseAtMarker(unittest.TestCase):
             with self.assertRaises(Stop):
                 release.step_build(c, None)
         build.assert_not_called()
+
+
+class FoldTrackerCommits(unittest.TestCase):
+    """The runner leaves one docs(release) commit per stretch, not one per command (2026-12-07).
+
+    Real git in a temp repo: what is asserted is the history the operator reads.
+    """
+
+    def setUp(self):
+        import subprocess
+        import tempfile
+        self.sp = subprocess
+        self.root = Path(tempfile.mkdtemp())
+        self.repo = self.root / 'app'
+        self.repo.mkdir()
+        self.run_git('init', '-q', '-b', 'rc/1.3b7')
+        self.run_git('config', 'user.email', 't@example.com')
+        self.run_git('config', 'user.name', 't')
+        (self.repo / 'docs/releases').mkdir(parents=True)
+        self.tracker = self.repo / 'docs/releases/1.3b6.md'
+        self.state = self.repo / 'docs/releases/play-console-state.md'
+        self.write(self.repo / 'README', 'app')
+        self.run_git('add', '.')
+        self.run_git('commit', '-q', '-m', 'feat: the app')
+        self.ctx = SimpleNamespace(repo=self.repo, version='1.3b6', tracker=self.tracker,
+                                   state_file=self.state)
+
+    def run_git(self, *args):
+        return self.sp.run(['git', '-C', str(self.repo), *args], check=True, capture_output=True,
+                           text=True).stdout.strip()
+
+    def write(self, path, text):
+        path.write_text(text + '\n')
+
+    def step(self, text, message):
+        self.write(self.ctx.tracker, text)
+        release.commit_records(self.ctx, message)
+
+    def subjects(self):
+        return self.run_git('log', '--format=%s').splitlines()
+
+    def test_commands_in_a_row_leave_one_commit_listing_them_all(self):
+        self.step('opened', 'docs(release): open the 1.3b6 release tracker')
+        self.step('3 done', 'docs(release): 1.3b6 — steps ✅ through 3')
+        self.step('4 done', 'docs(release): 1.3b6 step 4 ✅ (operator)')
+        self.assertEqual(self.subjects(), ['docs(release): 1.3b6 step 4 ✅ (operator)', 'feat: the app'])
+        self.assertEqual(self.run_git('log', '-1', '--format=%b'),
+                         '- docs(release): open the 1.3b6 release tracker\n- docs(release): 1.3b6 — steps ✅ through 3')
+        self.assertEqual(self.run_git('show', 'HEAD:docs/releases/1.3b6.md'), '4 done')
+
+    def test_the_marker_between_starts_a_second_commit(self):
+        self.step('cut', 'docs(release): 1.3b6 cut at b32c969f')
+        self.write(self.repo / 'VERSION', '1.3b6')
+        self.run_git('add', 'VERSION')
+        self.run_git('commit', '-q', '-m', 'Version 1.3b6')
+        self.step('16 done', 'docs(release): 1.3b6 — steps ✅ through 16')
+        self.step('17 done', 'docs(release): 1.3b6 — steps ✅ through 17')
+        self.assertEqual(self.subjects(), ['docs(release): 1.3b6 — steps ✅ through 17', 'Version 1.3b6',
+                                           'docs(release): 1.3b6 cut at b32c969f', 'feat: the app'])
+
+    def test_a_pushed_tracker_commit_is_never_rewritten(self):
+        remote = self.root / 'remote.git'
+        self.sp.run(['git', 'init', '-q', '--bare', str(remote)], check=True)
+        self.step('opened', 'docs(release): open the 1.3b6 release tracker')
+        self.run_git('remote', 'add', 'origin', str(remote))
+        self.run_git('push', '-q', 'origin', 'rc/1.3b7')
+        pushed = self.run_git('rev-parse', 'HEAD')
+        self.step('3 done', 'docs(release): 1.3b6 — steps ✅ through 3')
+        self.assertEqual(self.run_git('rev-parse', 'HEAD~1'), pushed)
+        self.assertEqual(len(self.subjects()), 3)
+
+    def test_another_versions_tracker_commit_is_left_alone(self):
+        self.ctx.version = '1.3b7'
+        self.step('opened', 'docs(release): 1.3b6 — steps ✅ through 17')
+        self.ctx.version, self.ctx.tracker = '1.3', self.repo / 'docs/releases/1.3.md'
+        self.step('opened', 'docs(release): open the 1.3 release tracker')
+        self.assertEqual(len(self.subjects()), 3)
+
+    def test_the_operators_staged_work_stays_out_of_the_fold(self):
+        self.step('opened', 'docs(release): open the 1.3b6 release tracker')
+        self.write(self.repo / 'README', 'the operator is mid-edit')
+        self.run_git('add', 'README')
+        self.step('3 done', 'docs(release): 1.3b6 — steps ✅ through 3')
+        self.assertEqual(self.run_git('show', 'HEAD:README'), 'app')
+        self.assertEqual(self.run_git('diff', '--cached', '--name-only'), 'README')
+        self.assertEqual(self.run_git('show', '--name-only', '--format=', 'HEAD'), 'docs/releases/1.3b6.md')

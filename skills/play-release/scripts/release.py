@@ -292,14 +292,52 @@ class Tracker:
 
 
 def commit_records(ctx: Ctx, message: str) -> None:
-    """Commits the tracker (and the state file) in the main checkout — those paths only."""
+    """Commits the tracker (and the state file) in the main checkout — those paths only.
+
+    Folds into the runner's own last commit when it can (`foldable_head`), so a release leaves one
+    `docs(release)` commit, or two when its Version marker lands between them, not one per command
+    (operator, 2026-12-07). The folded subjects stay listed in the body.
+    """
     paths = [p for p in (ctx.tracker, ctx.state_file) if p.exists()]
     rel = [str(p.relative_to(ctx.repo)) for p in paths]
     changed = git(ctx.repo, 'status', '--porcelain', '--', *rel)
     if not changed:
         return
     git(ctx.repo, 'add', '--', *rel)
-    git(ctx.repo, 'commit', '-m', message, '--', *rel)
+    if foldable_head(ctx, rel):
+        folded = folded_message(message, git(ctx.repo, 'log', '-1', '--format=%B', 'HEAD'))
+        git(ctx.repo, 'commit', '--amend', '--only', '-m', folded, '--', *rel)
+    else:
+        git(ctx.repo, 'commit', '-m', message, '--', *rel)
+
+
+def foldable_head(ctx: Ctx, rel: list[str]) -> bool:
+    """Whether HEAD is this release's own tracker commit and nobody else can have it yet.
+
+    It must be a `docs(release)` commit naming this version, touch only the tracker and state
+    file, have one parent, and be on no remote branch and in no tag: an amend never rewrites
+    anything pushed. Anything else between (the Version marker, round docs) starts a new commit.
+    """
+    subject = git(ctx.repo, 'log', '-1', '--format=%s', 'HEAD', check=False)
+    if not subject.startswith('docs(release): '):
+        return False
+    if not re.search(rf'(?<![\w.]){re.escape(ctx.version)}(?!\w)', subject):
+        return False
+    if git(ctx.repo, 'rev-parse', '--verify', '--quiet', 'HEAD^2', check=False):
+        return False
+    touched = git(ctx.repo, 'diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD', check=False).splitlines()
+    if not touched or not set(touched) <= set(rel):
+        return False
+    if git(ctx.repo, 'branch', '-r', '--contains', 'HEAD', check=False):
+        return False
+    return not git(ctx.repo, 'tag', '--contains', 'HEAD', check=False)
+
+
+def folded_message(message: str, head_message: str) -> str:
+    """[message] as the subject, every earlier subject of the fold listed under it, oldest first."""
+    old_subject, _, old_body = head_message.strip().partition('\n')
+    listed = [line for line in old_body.strip().splitlines() if line.strip()]
+    return message + '\n\n' + '\n'.join([*listed, f'- {old_subject}'])
 
 
 # --------------------------------------------------------------------------------------------

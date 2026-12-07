@@ -116,7 +116,7 @@ Sign in details. 22 promote, **on go**. 23 send for review / publish, **on go**.
 - **Fixes:** they reach the release only through `cherry-pick`. It never merges or rebases. Each pick is recorded in § Cherry-picks, and every code step after it reopens.
 - **A dirty worktree stops the step**, listing every dirty file.
 - **Gitignored build files** (`build.local_files`, e.g. `key.properties`) are symlinked from the main checkout, never copied.
-- **Tracker commits:** only the tracker and the state file, as `docs(release): …` in the main checkout. There is **one commit per command** (`run`, `done`, `cut`, …), not one per step, although the file itself is written at every status change. They are never pushed by the runner.
+- **Tracker commits:** only the tracker and the state file, as `docs(release): …` in the main checkout. **One commit per release, not one per command** (operator, 2026-12-07: *"I dont want so many docs commits when releasing"*): each command amends the runner's own last commit while HEAD is that commit (a `docs(release)` commit naming this version, touching only those two files, on no remote branch and in no tag), and lists the folded subjects in its body. Anything in between, such as the Version marker or round docs, starts a new one, so a release usually leaves one or two. A pushed commit is never amended. The file itself is still written at every status change. The runner never pushes them. **By hand:** a release run by an older runner is folded the same way before its branch is pushed (keep the commits between; `git commit-tree` on the last tracker tree keeps the working tree untouched). Never fold anything pushed.
 
 ## Rules
 
